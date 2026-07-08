@@ -1,0 +1,13 @@
+{
+  "name": "delaunay-rbx",
+  "emitLegacyScripts": false,
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "client": {
+        "$path": "src/client"
+      }
+    }
+  }
+}
