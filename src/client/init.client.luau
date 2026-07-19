@@ -9,7 +9,7 @@ local ZIndexOrder = {
 	Vertex = 2,
 }
 
-local VERTEX_SIZE = 4
+local VERTEX_SIZE = 12
 local EDGE_THICKNESS = 2
 
 local ui = Instance.new("ScreenGui")
@@ -28,35 +28,44 @@ do
 	background.Parent = ui
 end
 
-local container = Instance.new("Frame")
-container.Size = UDim2.fromScale(1, 1)
-container.BackgroundTransparency = 1
-container.Parent = ui
+local edgeContainer = Instance.new("Frame")
+edgeContainer.Name = "edges"
+edgeContainer.ZIndex = ZIndexOrder.Edge
+edgeContainer.Size = UDim2.fromScale(1, 1)
+edgeContainer.BackgroundTransparency = 1
+edgeContainer.Parent = ui
+
+local vertexContainer = Instance.new("Frame")
+vertexContainer.Name = "vertices"
+vertexContainer.ZIndex = ZIndexOrder.Vertex
+vertexContainer.Size = UDim2.fromScale(1, 1)
+vertexContainer.BackgroundTransparency = 1
+vertexContainer.Parent = ui
 
 local function drawEdge(a: Vector2, b: Vector2): Frame
 	local m = (a + b) * 0.5
 	local v = b - a
 	local frame = Instance.new("Frame")
+	frame.Name = "edge"
 	frame.AnchorPoint = Vector2.new(0.5, 0.5)
 	frame.Size = UDim2.fromOffset(v.Magnitude, EDGE_THICKNESS)
 	frame.BorderSizePixel = 0
-	frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	frame.ZIndex = ZIndexOrder.Edge
+	frame.BackgroundColor3 = Color3.fromRGB(151, 24, 255)
 	frame.Rotation = math.deg(math.atan2(v.Y, v.X))
 	frame.Position = UDim2.fromOffset(m.X, m.Y)
-	frame.Parent = container
+	frame.Parent = edgeContainer
 	return frame
 end
 
 local function drawVertex(position: Vector2): ()
 	local frame = Instance.new("Frame")
+	frame.Name = "vertex"
 	frame.AnchorPoint = Vector2.new(0.5, 0.5)
 	frame.Size = UDim2.fromOffset(VERTEX_SIZE, VERTEX_SIZE)
 	frame.BorderSizePixel = 0
 	frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	frame.ZIndex = ZIndexOrder.Vertex
 	frame.Position = UDim2.fromOffset(position.X, position.Y)
-	frame.Parent = container
+	frame.Parent = vertexContainer
 end
 
 type Vertex = {
@@ -201,7 +210,7 @@ function flip(edge: QuarterEdge)
 	splice(edge, a)
 	splice(sym(edge), b)
 	splice(edge, lnext(a))
-	splice(sym(edge), lnext(a))
+	splice(sym(edge), lnext(b))
 	edge.vertex = dest(a)
 	sym(edge).vertex = dest(b)
 end
@@ -262,9 +271,7 @@ end
 local function legalizeRing(spoke: QuarterEdge)
 	local centerPosition = assert(spoke.vertex).position
 	local firstValidSpoke
-	local i = 0
 	repeat
-		i += 1
 		local edgeToFlip = lnext(spoke)
 		local symEdgeToFlip = sym(edgeToFlip)
 		local v1 = assert(edgeToFlip.vertex)
@@ -288,7 +295,7 @@ local function legalizeRing(spoke: QuarterEdge)
 			local a = det2(oppositeVertex.position - v1.position, centerPosition - v1.position)
 			local b = det2(centerPosition - v2.position, oppositeVertex.position - v2.position)
 			if a > 0 and b > 0 then
-				flip(spoke)
+				flip(edgeToFlip)
 				continue
 			end
 		end
@@ -298,8 +305,6 @@ local function legalizeRing(spoke: QuarterEdge)
 		end
 		spoke = spoke.next
 	until spoke == firstValidSpoke
-
-	print(i)
 end
 
 local function addVertex(root: QuarterEdge, position: Vector2): ()
@@ -329,7 +334,7 @@ local function makeRootTriangle(bounds: Rect): QuarterEdge
 end
 
 local function redrawGraph(root: QuarterEdge)
-	container:ClearAllChildren()
+	edgeContainer:ClearAllChildren()
 
 	local visited = { [root] = true }
 	local q = { root }
@@ -349,7 +354,8 @@ local function redrawGraph(root: QuarterEdge)
 	end
 end
 
-local rootTriangle = makeRootTriangle(Rect.new(Vector2.zero, Vector2.one * 10000))
+local bounds = Rect.new(-Vector2.one * 100, Vector2.one * 5000)
+local rootTriangle = makeRootTriangle(bounds)
 redrawGraph(rootTriangle)
 UserInputService.InputEnded:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed then
@@ -357,8 +363,10 @@ UserInputService.InputEnded:Connect(function(input: InputObject, gameProcessed: 
 	end
 
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		print(input.Position)
-		addVertex(rootTriangle, Vector2.new(input.Position.X, input.Position.Y))
+		local pos = Vector2.new(input.Position.X, input.Position.Y)
+		assert(pos.X > bounds.Min.X and pos.X < bounds.Max.X and pos.Y > bounds.Min.Y and pos.Y < bounds.Max.Y)
+		drawVertex(pos)
+		addVertex(rootTriangle, pos)
 		redrawGraph(rootTriangle)
 	end
 end)
