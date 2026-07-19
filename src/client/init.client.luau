@@ -203,7 +203,7 @@ function flip(edge: QuarterEdge)
 	splice(edge, lnext(a))
 	splice(sym(edge), lnext(a))
 	edge.vertex = dest(a)
-	edge.vertex = dest(b)
+	sym(edge).vertex = dest(b)
 end
 
 local function crossEdge(edge: QuarterEdge, point: Vector2): number
@@ -259,48 +259,47 @@ local function findEnclosingTriangle(start: QuarterEdge, p: Vector2): (QuarterEd
 	assert(false)
 end
 
-local function onext(edge: QuarterEdge): QuarterEdge
-	return edge.rot.rot.next.next
-end
-
-local function legalizeRing(edge: QuarterEdge, addedPosition: Vector2)
-	local lastEdge = edge
-	edge = onext(edge)
-	local firstEdge
+local function legalizeRing(spoke: QuarterEdge)
+	local centerPosition = assert(spoke.vertex).position
+	local firstValidSpoke
+	local i = 0
 	repeat
-		local v1 = assert(edge.vertex)
-		local symEdge = sym(edge)
-		local v2 = assert(symEdge.vertex)
+		i += 1
+		local edgeToFlip = lnext(spoke)
+		local symEdgeToFlip = sym(edgeToFlip)
+		local v1 = assert(edgeToFlip.vertex)
+		local v2 = assert(symEdgeToFlip.vertex)
 
 		if not (v1.isBoundary or v2.isBoundary) then
-			local v3 = assert(dest(prev(edge)))
-			if not v3.isBoundary then
-				if isPointInsideCircumcircle(symEdge, addedPosition) then
-					flip(symEdge)
+			local oppositeVertex = assert(dest(symEdgeToFlip.next))
+			if not oppositeVertex.isBoundary then
+				if isPointInsideCircumcircle(symEdgeToFlip, centerPosition) then
+					flip(symEdgeToFlip)
 					continue
 				end
 
-				if isPointInsideCircumcircle(edge, v3.position) then
-					flip(edge)
+				if isPointInsideCircumcircle(edgeToFlip, oppositeVertex.position) then
+					flip(edgeToFlip)
 					continue
 				end
 			end
 		elseif v1.isBoundary ~= v2.isBoundary then
-			local v3 = assert(dest(prev(edge)))
-			local a = det2(v3.position - v1.position, addedPosition - v1.position)
-			local b = det2(addedPosition - v2.position, v3.position - v2.position)
+			local oppositeVertex = assert(dest(symEdgeToFlip.next))
+			local a = det2(oppositeVertex.position - v1.position, centerPosition - v1.position)
+			local b = det2(centerPosition - v2.position, oppositeVertex.position - v2.position)
 			if a > 0 and b > 0 then
-				flip(edge)
+				flip(spoke)
 				continue
 			end
 		end
 
-		lastEdge = edge
-		if not firstEdge then
-			firstEdge = edge
+		if not firstValidSpoke then
+			firstValidSpoke = spoke
 		end
-		edge = onext(lastEdge)
-	until edge == firstEdge
+		spoke = spoke.next
+	until spoke == firstValidSpoke
+
+	print(i)
 end
 
 local function addVertex(root: QuarterEdge, position: Vector2): ()
@@ -315,8 +314,8 @@ local function addVertex(root: QuarterEdge, position: Vector2): ()
 		edge = anotherEdge
 	end
 
-	insertVertex(edge, { position = position, isBoundary = false })
-	legalizeRing(edge, position)
+	local spoke = insertVertex(edge, { position = position, isBoundary = false })
+	legalizeRing(sym(spoke), position)
 end
 
 local function makeRootTriangle(bounds: Rect): QuarterEdge
