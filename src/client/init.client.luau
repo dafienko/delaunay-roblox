@@ -284,11 +284,6 @@ local function legalizeRing(spoke: QuarterEdge)
 					flip(symEdgeToFlip)
 					continue
 				end
-
-				if isPointInsideCircumcircle(edgeToFlip, oppositeVertex.position) then
-					flip(edgeToFlip)
-					continue
-				end
 			end
 		elseif v1.isBoundary ~= v2.isBoundary then
 			local oppositeVertex = assert(dest(symEdgeToFlip.next))
@@ -346,7 +341,9 @@ local function redrawGraph(root: QuarterEdge)
 			local s = sym(n)
 			if not (visited[n] or visited[s]) then
 				visited[s] = true
-				drawEdge(assert(e.vertex).position, assert(s.vertex).position)
+				if not (assert(n.vertex).isBoundary or assert(s.vertex).isBoundary) then
+					drawEdge(assert(e.vertex).position, assert(s.vertex).position)
+				end
 				table.insert(q, s)
 			end
 			n = n.next
