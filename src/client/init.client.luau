@@ -42,7 +42,7 @@ vertexContainer.Size = UDim2.fromScale(1, 1)
 vertexContainer.BackgroundTransparency = 1
 vertexContainer.Parent = ui
 
-local function drawEdge(a: Vector2, b: Vector2): Frame
+local function drawEdge(a: Vector2, b: Vector2): ()
 	local m = (a + b) * 0.5
 	local v = b - a
 	local frame = Instance.new("Frame")
@@ -54,18 +54,19 @@ local function drawEdge(a: Vector2, b: Vector2): Frame
 	frame.Rotation = math.deg(math.atan2(v.Y, v.X))
 	frame.Position = UDim2.fromOffset(m.X, m.Y)
 	frame.Parent = edgeContainer
-	return frame
 end
 
-local function drawVertex(position: Vector2): ()
-	local frame = Instance.new("Frame")
-	frame.Name = "vertex"
-	frame.AnchorPoint = Vector2.new(0.5, 0.5)
-	frame.Size = UDim2.fromOffset(VERTEX_SIZE, VERTEX_SIZE)
-	frame.BorderSizePixel = 0
-	frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	frame.Position = UDim2.fromOffset(position.X, position.Y)
-	frame.Parent = vertexContainer
+local function drawVertex(position: Vector2): GuiButton
+	local button = Instance.new("ImageButton")
+	button.Name = "vertex"
+	button.AnchorPoint = Vector2.new(0.5, 0.5)
+	button.Size = UDim2.fromOffset(VERTEX_SIZE, VERTEX_SIZE)
+	button.BorderSizePixel = 0
+	button.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	button.Position = UDim2.fromOffset(position.X, position.Y)
+	button.ImageTransparency = 1
+	button.Parent = vertexContainer
+	return button
 end
 
 type Vertex = {
@@ -78,10 +79,6 @@ type QuarterEdge = {
 	next: QuarterEdge,
 	rot: QuarterEdge,
 }
-
-local function rot(edge: QuarterEdge): QuarterEdge
-	return edge.rot
-end
 
 local function sym(edge: QuarterEdge): QuarterEdge
 	return edge.rot.rot
@@ -196,7 +193,7 @@ function insertVertex(polygonEdge: QuarterEdge, vertex: Vertex): QuarterEdge
 	local spoke = firstSpoke
 	repeat
 		spoke = connect(polygonEdge, sym(spoke))
-		rot(spoke).vertex = nil
+		spoke.rot.vertex = nil
 		tor(spoke).vertex = nil
 		polygonEdge = prev(spoke)
 	until lnext(polygonEdge) == firstSpoke
@@ -302,11 +299,9 @@ local function legalizeRing(spoke: QuarterEdge)
 	until spoke == firstValidSpoke
 end
 
-local function addVertex(root: QuarterEdge, position: Vector2): ()
+local function addVertex(root: QuarterEdge, position: Vector2): Vertex
 	local edge, isOnEdge = findEnclosingTriangle(root, position)
-	if not edge then
-		return
-	end
+	assert(edge)
 
 	if isOnEdge then
 		local anotherEdge = sym(edge.next)
@@ -314,8 +309,10 @@ local function addVertex(root: QuarterEdge, position: Vector2): ()
 		edge = anotherEdge
 	end
 
-	local spoke = insertVertex(edge, { position = position, isBoundary = false })
+	local vertex = { position = position, isBoundary = false }
+	local spoke = insertVertex(edge, vertex)
 	legalizeRing(sym(spoke), position)
+	return vertex
 end
 
 local function makeRootTriangle(bounds: Rect): QuarterEdge
@@ -328,7 +325,10 @@ local function makeRootTriangle(bounds: Rect): QuarterEdge
 	)
 end
 
-local function redrawGraph(root: QuarterEdge)
+local bounds = Rect.new(-Vector2.one * 100, Vector2.one * 5000)
+local root: QuarterEdge = makeRootTriangle(bounds)
+local constraints: { Vertex } = {}
+local function redrawGraph()
 	edgeContainer:ClearAllChildren()
 
 	local visited = { [root] = true }
@@ -351,9 +351,20 @@ local function redrawGraph(root: QuarterEdge)
 	end
 end
 
-local bounds = Rect.new(-Vector2.one * 100, Vector2.one * 5000)
-local rootTriangle = makeRootTriangle(bounds)
-redrawGraph(rootTriangle)
+local firstVertex: Vertex?
+local function onVertexSelected(vertex: Vertex)
+	if not firstVertex then
+		firstVertex = vertex
+	elseif vertex == firstVertex then
+		firstVertex = nil
+	else
+		table.insert(constraints, firstVertex)
+		table.insert(constraints, vertex)
+		firstVertex = nil
+		redrawGraph()
+	end
+end
+
 UserInputService.InputEnded:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed then
 		return
@@ -362,8 +373,12 @@ UserInputService.InputEnded:Connect(function(input: InputObject, gameProcessed: 
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
 		local pos = Vector2.new(input.Position.X, input.Position.Y)
 		assert(pos.X > bounds.Min.X and pos.X < bounds.Max.X and pos.Y > bounds.Min.Y and pos.Y < bounds.Max.Y)
-		drawVertex(pos)
-		addVertex(rootTriangle, pos)
-		redrawGraph(rootTriangle)
+		local vertexButton = drawVertex(pos)
+		local vertex = addVertex(root, pos)
+		vertexButton.Activated:Connect(function()
+			onVertexSelected(vertex)
+		end)
+
+		redrawGraph()
 	end
 end)
