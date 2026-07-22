@@ -69,38 +69,53 @@ local function drawVertex(position: Vector2): GuiButton
 	return button
 end
 
+local function det2(a: Vector2, b: Vector2): number
+	return a.X * b.Y - b.X * a.Y
+end
+
+local function det3(a: Vector3, b: Vector3, c: Vector3): number
+	return a.X * det2(Vector2.new(b.Y, b.Z), Vector2.new(c.Y, c.Z))
+		- b.X * det2(Vector2.new(a.Y, a.Z), Vector2.new(c.Y, c.Z))
+		+ c.X * det2(Vector2.new(a.Y, a.Z), Vector2.new(b.Y, b.Z))
+end
+
+local function paraboloid(v: Vector2): Vector3
+	return Vector3.new(v.X, v.Y, v:Dot(v))
+end
+
 type Vertex = {
 	position: Vector2,
 	isBoundary: boolean,
 }
 
-type QuarterEdge = {
-	vertex: Vertex?,
-	next: QuarterEdge,
-	rot: QuarterEdge,
+type FaceEdge = {
+	next: FaceEdge,
+	rot: VertexEdge,
 }
 
-local function sym(edge: QuarterEdge): QuarterEdge
+type VertexEdge = {
+	vertex: Vertex,
+	next: VertexEdge,
+	rot: FaceEdge,
+}
+
+local function sym(edge: VertexEdge): VertexEdge
 	return edge.rot.rot
 end
 
-local function tor(edge: QuarterEdge): QuarterEdge
-	return edge.rot.rot.rot
-end
-
-local function dest(edge: QuarterEdge): Vertex?
+local function dest(edge: VertexEdge): Vertex
 	return edge.rot.rot.vertex
 end
 
-local function prev(edge: QuarterEdge): QuarterEdge
+local function prev(edge: VertexEdge): VertexEdge
 	return edge.rot.next.rot
 end
 
-local function lnext(edge: QuarterEdge): QuarterEdge
+local function lnext(edge: VertexEdge): VertexEdge
 	return edge.rot.rot.rot.next.rot
 end
 
-local function makeEdge(a: Vertex?, b: Vertex?): QuarterEdge
+local function makeEdge(a: Vertex, b: Vertex): VertexEdge
 	local leftRight = {}
 	local rightLeft = {}
 
@@ -125,16 +140,12 @@ local function makeEdge(a: Vertex?, b: Vertex?): QuarterEdge
 	return startEnd :: any
 end
 
-local function swapNexts(a: QuarterEdge, b, QuarterEdge): ()
+local function splice(a: VertexEdge, b: VertexEdge): ()
+	a.next.rot.next, b.next.rot.next = b.next.rot.next, a.next.rot.next
 	a.next, b.next = b.next, a.next
 end
 
-local function splice(a: QuarterEdge, b: QuarterEdge): ()
-	swapNexts(a.next.rot, b.next.rot)
-	swapNexts(a, b)
-end
-
-function makeTriangle(a: Vertex?, b: Vertex?, c: Vertex?): QuarterEdge
+function makeTriangle(a: Vertex, b: Vertex, c: Vertex): VertexEdge
 	local ab = makeEdge(a, b)
 	local bc = makeEdge(b, c)
 	local ca = makeEdge(c, a)
@@ -146,62 +157,42 @@ function makeTriangle(a: Vertex?, b: Vertex?, c: Vertex?): QuarterEdge
 	return ab
 end
 
-function connect(a: QuarterEdge, b: QuarterEdge)
+function connect(a: VertexEdge, b: VertexEdge): VertexEdge
 	local newEdge = makeEdge(dest(a), b.vertex)
 	splice(newEdge, lnext(a))
 	splice(sym(newEdge), b)
 	return newEdge
 end
 
-function sever(edge: QuarterEdge)
+function sever(edge: VertexEdge): ()
 	splice(edge, prev(edge))
 	local s = sym(edge)
 	splice(s, prev(s))
 end
 
-local function det2(a: Vector2, b: Vector2): number
-	return a.X * b.Y - b.X * a.Y
-end
-
-local function det3(a: Vector3, b: Vector3, c: Vector3): number
-	return a.X * det2(Vector2.new(b.Y, b.Z), Vector2.new(c.Y, c.Z))
-		- b.X * det2(Vector2.new(a.Y, a.Z), Vector2.new(c.Y, c.Z))
-		+ c.X * det2(Vector2.new(a.Y, a.Z), Vector2.new(b.Y, b.Z))
-end
-
-local function paraboloid(v: Vector2): Vector3
-	return Vector3.new(v.X, v.Y, v:Dot(v))
-end
-
-local function isPointInsideCircumcircle(edge: QuarterEdge, p: Vector2): boolean
+local function isPointInsideCircumcircle(edge: VertexEdge, p: Vector2): boolean
 	local p3 = paraboloid(p)
-	local a = assert(edge.vertex).position
+	local a = edge.vertex.position
 	local edge2 = lnext(edge)
-	local b = assert(edge2.vertex).position
-	local c = assert(dest(edge2)).position
+	local b = edge2.vertex.position
+	local c = dest(edge2).position
 	return det3(p3 - paraboloid(a), p3 - paraboloid(b), p3 - paraboloid(c)) < 0
 end
 
-local function cross2(a: Vector2, b: Vector2): number
-	return a.X * b.Y - a.Y * b.X
-end
-
-function insertVertex(polygonEdge: QuarterEdge, vertex: Vertex): QuarterEdge
+function insertVertex(polygonEdge: VertexEdge, vertex: Vertex): VertexEdge
 	local firstSpoke = makeEdge(polygonEdge.vertex, vertex)
 	splice(firstSpoke, polygonEdge)
 
 	local spoke = firstSpoke
 	repeat
 		spoke = connect(polygonEdge, sym(spoke))
-		spoke.rot.vertex = nil
-		tor(spoke).vertex = nil
 		polygonEdge = prev(spoke)
 	until lnext(polygonEdge) == firstSpoke
 
 	return firstSpoke
 end
 
-function flip(edge: QuarterEdge)
+function flip(edge: VertexEdge)
 	const a = prev(edge)
 	const b = prev(sym(edge))
 	splice(edge, a)
@@ -212,16 +203,16 @@ function flip(edge: QuarterEdge)
 	sym(edge).vertex = dest(b)
 end
 
-local function crossEdge(edge: QuarterEdge, point: Vector2): number
-	local from = assert(edge.vertex).position
-	local to = assert(sym(edge).vertex).position
-	return cross2(to - from, point - from)
+local function crossEdge(edge: VertexEdge, point: Vector2): number
+	local from = edge.vertex.position
+	local to = sym(edge).vertex.position
+	return det2(to - from, point - from)
 end
 
-local function findEnclosingTriangle(start: QuarterEdge, p: Vector2): (QuarterEdge?, boolean?)
+local function findEnclosingTriangle(start: VertexEdge, p: Vector2): (VertexEdge?, boolean?)
 	local tri = start
 	while true do
-		if p == assert(tri.vertex).position then
+		if p == tri.vertex.position then
 			return nil, nil
 		end
 
@@ -234,7 +225,7 @@ local function findEnclosingTriangle(start: QuarterEdge, p: Vector2): (QuarterEd
 		end
 
 		tri = sym(tri.next)
-		if p == assert(tri.vertex).position then
+		if p == tri.vertex.position then
 			return nil, nil
 		end
 
@@ -247,7 +238,7 @@ local function findEnclosingTriangle(start: QuarterEdge, p: Vector2): (QuarterEd
 		end
 
 		tri = sym(tri.next)
-		if p == assert(tri.vertex).position then
+		if p == tri.vertex.position then
 			return nil, nil
 		end
 
@@ -265,17 +256,17 @@ local function findEnclosingTriangle(start: QuarterEdge, p: Vector2): (QuarterEd
 	assert(false)
 end
 
-local function legalizeRing(spoke: QuarterEdge)
-	local centerPosition = assert(spoke.vertex).position
+local function legalizeRing(spoke: VertexEdge)
+	local centerPosition = spoke.vertex.position
 	local firstValidSpoke
 	repeat
 		local edgeToFlip = lnext(spoke)
 		local symEdgeToFlip = sym(edgeToFlip)
-		local v1 = assert(edgeToFlip.vertex)
-		local v2 = assert(symEdgeToFlip.vertex)
+		local v1 = edgeToFlip.vertex
+		local v2 = symEdgeToFlip.vertex
 
 		if not (v1.isBoundary or v2.isBoundary) then
-			local oppositeVertex = assert(dest(symEdgeToFlip.next))
+			local oppositeVertex = dest(symEdgeToFlip.next)
 			if not oppositeVertex.isBoundary then
 				if isPointInsideCircumcircle(symEdgeToFlip, centerPosition) then
 					flip(symEdgeToFlip)
@@ -283,7 +274,7 @@ local function legalizeRing(spoke: QuarterEdge)
 				end
 			end
 		elseif v1.isBoundary ~= v2.isBoundary then
-			local oppositeVertex = assert(dest(symEdgeToFlip.next))
+			local oppositeVertex = dest(symEdgeToFlip.next)
 			local a = det2(oppositeVertex.position - v1.position, centerPosition - v1.position)
 			local b = det2(centerPosition - v2.position, oppositeVertex.position - v2.position)
 			if a > 0 and b > 0 then
@@ -299,7 +290,7 @@ local function legalizeRing(spoke: QuarterEdge)
 	until spoke == firstValidSpoke
 end
 
-local function addVertex(root: QuarterEdge, position: Vector2): Vertex
+local function addVertex(root: VertexEdge, position: Vector2): Vertex
 	local edge, isOnEdge = findEnclosingTriangle(root, position)
 	assert(edge)
 
@@ -315,7 +306,7 @@ local function addVertex(root: QuarterEdge, position: Vector2): Vertex
 	return vertex
 end
 
-local function makeRootTriangle(bounds: Rect): QuarterEdge
+local function makeRootTriangle(bounds: Rect): VertexEdge
 	local delta = bounds.Max - bounds.Min
 	local l = delta.X + delta.Y
 	return makeTriangle(
@@ -326,7 +317,7 @@ local function makeRootTriangle(bounds: Rect): QuarterEdge
 end
 
 local bounds = Rect.new(-Vector2.one * 100, Vector2.one * 5000)
-local root: QuarterEdge = makeRootTriangle(bounds)
+local root: VertexEdge = makeRootTriangle(bounds)
 local constraints: { Vertex } = {}
 local function redrawGraph()
 	edgeContainer:ClearAllChildren()
@@ -341,8 +332,8 @@ local function redrawGraph()
 			local s = sym(n)
 			if not (visited[n] or visited[s]) then
 				visited[s] = true
-				if not (assert(n.vertex).isBoundary or assert(s.vertex).isBoundary) then
-					drawEdge(assert(e.vertex).position, assert(s.vertex).position)
+				if not (n.vertex.isBoundary or s.vertex.isBoundary) then
+					drawEdge(e.vertex.position, s.vertex.position)
 				end
 				table.insert(q, s)
 			end
