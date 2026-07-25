@@ -95,6 +95,7 @@ type FaceEdge = {
 
 type VertexEdge = {
 	vertex: Vertex,
+	isConstraint: boolean,
 	next: VertexEdge,
 	rot: FaceEdge,
 }
@@ -143,18 +144,6 @@ end
 local function splice(a: VertexEdge, b: VertexEdge): ()
 	a.next.rot.next, b.next.rot.next = b.next.rot.next, a.next.rot.next
 	a.next, b.next = b.next, a.next
-end
-
-function makeTriangle(a: Vertex, b: Vertex, c: Vertex): VertexEdge
-	local ab = makeEdge(a, b)
-	local bc = makeEdge(b, c)
-	local ca = makeEdge(c, a)
-
-	splice(sym(ab), bc)
-	splice(sym(bc), ca)
-	splice(sym(ca), ab)
-
-	return ab
 end
 
 function connect(a: VertexEdge, b: VertexEdge): VertexEdge
@@ -306,6 +295,26 @@ local function addVertex(root: VertexEdge, position: Vector2): Vertex
 	return vertex
 end
 
+local function findVertexEdge(start: VertexEdge, vertex: Vertex): VertexEdge
+	if start.vertex == vertex then
+		return start
+	end
+end
+
+local function addConstraint(a: Vertex, b: Vertex): () end
+
+function makeTriangle(a: Vertex, b: Vertex, c: Vertex): VertexEdge
+	local ab = makeEdge(a, b)
+	local bc = makeEdge(b, c)
+	local ca = makeEdge(c, a)
+
+	splice(sym(ab), bc)
+	splice(sym(bc), ca)
+	splice(sym(ca), ab)
+
+	return ab
+end
+
 local function makeRootTriangle(bounds: Rect): VertexEdge
 	local delta = bounds.Max - bounds.Min
 	local l = delta.X + delta.Y
@@ -318,7 +327,6 @@ end
 
 local bounds = Rect.new(-Vector2.one * 100, Vector2.one * 5000)
 local root: VertexEdge = makeRootTriangle(bounds)
-local constraints: { Vertex } = {}
 local function redrawGraph()
 	edgeContainer:ClearAllChildren()
 
@@ -349,8 +357,7 @@ local function onVertexSelected(vertex: Vertex)
 	elseif vertex == firstVertex then
 		firstVertex = nil
 	else
-		table.insert(constraints, firstVertex)
-		table.insert(constraints, vertex)
+		addConstraint(firstVertex, vertex)
 		firstVertex = nil
 		redrawGraph()
 	end
