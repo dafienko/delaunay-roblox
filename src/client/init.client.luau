@@ -3,14 +3,20 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
+local MinHeap = require(script.MinHeap)
+
+local camera = game.Workspace.CurrentCamera
+
 local ZIndexOrder = {
 	Background = 0,
 	Edge = 1,
-	Vertex = 2,
+	TmpEdge = 2,
+	Vertex = 3,
 }
 
 local VERTEX_SIZE = 12
 local EDGE_THICKNESS = 2
+local BAILOUT_AFTER_ITERATIONS = 1000
 
 local ui = Instance.new("ScreenGui")
 ui.ResetOnSpawn = false
@@ -35,6 +41,13 @@ edgeContainer.Size = UDim2.fromScale(1, 1)
 edgeContainer.BackgroundTransparency = 1
 edgeContainer.Parent = ui
 
+local tmpContainer = Instance.new("Frame")
+tmpContainer.Name = "tmp"
+tmpContainer.ZIndex = ZIndexOrder.Edge
+tmpContainer.Size = UDim2.fromScale(1, 1)
+tmpContainer.BackgroundTransparency = 1
+tmpContainer.Parent = ui
+
 local vertexContainer = Instance.new("Frame")
 vertexContainer.Name = "vertices"
 vertexContainer.ZIndex = ZIndexOrder.Vertex
@@ -42,7 +55,9 @@ vertexContainer.Size = UDim2.fromScale(1, 1)
 vertexContainer.BackgroundTransparency = 1
 vertexContainer.Parent = ui
 
-local function drawEdge(a: Vector2, b: Vector2): ()
+local function drawEdge(a: Vector2, b: Vector2, c: Color3?, p: Instance?): ()
+	a = Vector2.new(a.X, camera.ViewportSize.Y - a.Y)
+	b = Vector2.new(b.X, camera.ViewportSize.Y - b.Y)
 	local m = (a + b) * 0.5
 	local v = b - a
 	local frame = Instance.new("Frame")
@@ -50,13 +65,14 @@ local function drawEdge(a: Vector2, b: Vector2): ()
 	frame.AnchorPoint = Vector2.new(0.5, 0.5)
 	frame.Size = UDim2.fromOffset(v.Magnitude, EDGE_THICKNESS)
 	frame.BorderSizePixel = 0
-	frame.BackgroundColor3 = Color3.fromRGB(151, 24, 255)
+	frame.BackgroundColor3 = c or Color3.fromRGB(151, 24, 255)
 	frame.Rotation = math.deg(math.atan2(v.Y, v.X))
 	frame.Position = UDim2.fromOffset(m.X, m.Y)
-	frame.Parent = edgeContainer
+	frame.Parent = p or edgeContainer
 end
 
 local function drawVertex(position: Vector2): GuiButton
+	position = Vector2.new(position.X, camera.ViewportSize.Y - position.Y)
 	local button = Instance.new("ImageButton")
 	button.Name = "vertex"
 	button.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -104,6 +120,10 @@ local function sym(edge: VertexEdge): VertexEdge
 	return edge.rot.rot
 end
 
+local function tor(edge: VertexEdge): FaceEdge
+	return edge.rot.rot.rot
+end
+
 local function dest(edge: VertexEdge): Vertex
 	return edge.rot.rot.vertex
 end
@@ -144,6 +164,14 @@ end
 local function splice(a: VertexEdge, b: VertexEdge): ()
 	a.next.rot.next, b.next.rot.next = b.next.rot.next, a.next.rot.next
 	a.next, b.next = b.next, a.next
+end
+
+local function split(a: FaceEdge): ()
+	while a.next ~= a do
+		local e = a
+		a = a.next
+		e.next = e
+	end
 end
 
 function connect(a: VertexEdge, b: VertexEdge): VertexEdge
@@ -192,10 +220,23 @@ function flip(edge: VertexEdge)
 	sym(edge).vertex = dest(b)
 end
 
-local function crossEdge(edge: VertexEdge, point: Vector2): number
+local function orient(a: Vector2, b: Vector2, c: Vector2): number
+	return det2(b - a, c - a)
+end
+
+local function orientEdge(edge: VertexEdge, point: Vector2): number
 	local from = edge.vertex.position
 	local to = sym(edge).vertex.position
 	return det2(to - from, point - from)
+end
+
+local function doSegmentsIntersect(a: Vector2, b: Vector2, c: Vector2, d: Vector2)
+	local o1 = orient(a, b, c)
+	local o2 = orient(a, b, d)
+	local o3 = orient(c, d, a)
+	local o4 = orient(c, d, b)
+
+	return o1 * o2 < 0 and o3 * o4 < 0
 end
 
 local function findEnclosingTriangle(start: VertexEdge, p: Vector2): (VertexEdge?, boolean?)
@@ -205,7 +246,7 @@ local function findEnclosingTriangle(start: VertexEdge, p: Vector2): (VertexEdge
 			return nil, nil
 		end
 
-		local cross = crossEdge(tri, p)
+		local cross = orientEdge(tri, p)
 		if cross == 0 then
 			return tri, true
 		elseif cross < 0 then
@@ -218,7 +259,7 @@ local function findEnclosingTriangle(start: VertexEdge, p: Vector2): (VertexEdge
 			return nil, nil
 		end
 
-		cross = crossEdge(tri, p)
+		cross = orientEdge(tri, p)
 		if cross == 0 then
 			return tri, true
 		elseif cross < 0 then
@@ -231,7 +272,7 @@ local function findEnclosingTriangle(start: VertexEdge, p: Vector2): (VertexEdge
 			return nil, nil
 		end
 
-		cross = crossEdge(tri, p)
+		cross = orientEdge(tri, p)
 		if cross == 0 then
 			return tri, true
 		elseif cross < 0 then
@@ -295,13 +336,134 @@ local function addVertex(root: VertexEdge, position: Vector2): Vertex
 	return vertex
 end
 
-local function findVertexEdge(start: VertexEdge, vertex: Vertex): VertexEdge
-	if start.vertex == vertex then
+local function findVertexEdge(start: VertexEdge, lookingForVertex: Vertex): VertexEdge
+	if start.vertex == lookingForVertex then
 		return start
 	end
+
+	type QueueItem = {
+		edge: VertexEdge,
+		distance: number,
+		heuristic: number,
+	}
+
+	local queue = MinHeap.new({
+		{
+			edge = start,
+			distance = 0,
+			heuristic = (start.vertex.position - lookingForVertex.position).Magnitude,
+		},
+	}, function(a: QueueItem, b: QueueItem)
+		return a.distance + a.heuristic < b.distance + b.heuristic
+	end)
+	local visited: { [Vertex]: true } = {}
+
+	local n = 0
+	while not queue:isEmpty() do
+		local item = queue:pop()
+		if visited[item.edge.vertex] then
+			continue
+		end
+		visited[item.edge.vertex] = true
+		n += 1
+
+		local firstEdge = item.edge.next
+		local edge = firstEdge
+		repeat
+			if edge.vertex == lookingForVertex then
+				return edge
+			end
+
+			local symEdge = sym(edge)
+			if not visited[symEdge.vertex] then
+				queue:push({
+					edge = symEdge,
+					distance = item.distance + (symEdge.vertex.position - item.edge.vertex.position).Magnitude,
+					heuristic = (symEdge.vertex.position - lookingForVertex.position).Magnitude,
+				})
+			end
+			edge = edge.next
+		until edge == firstEdge
+	end
+
+	assert(false)
 end
 
-local function addConstraint(a: Vertex, b: Vertex): () end
+local function addConstraint(root: VertexEdge, a: Vertex, b: Vertex): ()
+	local edge = findVertexEdge(root, a)
+	local firstEdge = edge
+	local aEdge
+	repeat
+		if not (edge.vertex.isBoundary or edge.next.vertex.isBoundary) then
+			if sym(edge).vertex == b then
+				return
+			end
+
+			if orientEdge(edge, b.position) > 0 and orientEdge(edge.next, b.position) < 0 then
+				aEdge = edge
+				break
+			end
+		end
+
+		edge = edge.next
+	until edge == firstEdge
+
+	assert(aEdge)
+
+	local bEdge
+	local edgesToDelete = {}
+	for i = 1, BAILOUT_AFTER_ITERATIONS do
+		edge = lnext(edge)
+		local s = sym(edge)
+		if s.vertex == b then
+			bEdge = lnext(edge)
+			break
+		end
+
+		if doSegmentsIntersect(a.position, b.position, edge.vertex.position, sym(edge).vertex.position) then
+			table.insert(edgesToDelete, edge)
+			edge = s
+			continue
+		end
+	end
+
+	assert(bEdge)
+
+	for _, v in edgesToDelete do
+		sever(v)
+	end
+
+	split(tor(aEdge))
+	split(tor(bEdge))
+
+	local stack = { aEdge.next, sym(aEdge.next).next }
+	for i = 1, BAILOUT_AFTER_ITERATIONS do
+		assert(#stack > 0)
+		if #stack < 2 then
+			if sym(assert(stack[1])) == bEdge then
+				break
+			end
+
+			table.insert(stack, sym(stack[#stack]).next)
+			continue
+		end
+
+		local edge1 = stack[#stack - 1]
+		local edge2 = stack[#stack]
+		if orientEdge(edge2, edge1.vertex.position) > 0 then
+			table.insert(stack, sym(edge2).next)
+			continue
+		end
+
+		local newEdge = makeEdge(edge1.vertex, sym(edge2).vertex)
+		splice(edge1, newEdge)
+		splice(sym(edge2), sym(newEdge))
+		split(tor(newEdge))
+
+		stack[#stack] = nil
+		stack[#stack] = newEdge
+	end
+end
 
 function makeTriangle(a: Vertex, b: Vertex, c: Vertex): VertexEdge
 	local ab = makeEdge(a, b)
@@ -325,8 +487,9 @@ local function makeRootTriangle(bounds: Rect): VertexEdge
 	)
 end
 
-local bounds = Rect.new(-Vector2.one * 100, Vector2.one * 5000)
+local bounds = Rect.new(-Vector2.one * 300, Vector2.one * 5000)
 local root: VertexEdge = makeRootTriangle(bounds)
+local cursor: VertexEdge?
 local function redrawGraph()
 	edgeContainer:ClearAllChildren()
 
@@ -340,9 +503,13 @@ local function redrawGraph()
 			local s = sym(n)
 			if not (visited[n] or visited[s]) then
 				visited[s] = true
-				if not (n.vertex.isBoundary or s.vertex.isBoundary) then
-					drawEdge(e.vertex.position, s.vertex.position)
+				-- if not (n.vertex.isBoundary or s.vertex.isBoundary) then
+				local color
+				if cursor == n or sym(n) == cursor then
+					color = Color3.fromRGB(255, 251, 2)
 				end
+				drawEdge(e.vertex.position, s.vertex.position, color)
+				-- end
 				table.insert(q, s)
 			end
 			n = n.next
@@ -357,26 +524,43 @@ local function onVertexSelected(vertex: Vertex)
 	elseif vertex == firstVertex then
 		firstVertex = nil
 	else
-		addConstraint(firstVertex, vertex)
+		addConstraint(root, firstVertex, vertex)
 		firstVertex = nil
 		redrawGraph()
 	end
 end
 
 UserInputService.InputEnded:Connect(function(input: InputObject, gameProcessed: boolean)
-	if gameProcessed then
-		return
-	end
-
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		local pos = Vector2.new(input.Position.X, input.Position.Y)
+		if gameProcessed then
+			return
+		end
+
+		local pos = Vector2.new(input.Position.X, camera.ViewportSize.Y - input.Position.Y)
 		assert(pos.X > bounds.Min.X and pos.X < bounds.Max.X and pos.Y > bounds.Min.Y and pos.Y < bounds.Max.Y)
 		local vertexButton = drawVertex(pos)
 		local vertex = addVertex(root, pos)
+		cursor = findVertexEdge(root, vertex)
+
 		vertexButton.Activated:Connect(function()
 			onVertexSelected(vertex)
 		end)
 
 		redrawGraph()
+	elseif input.KeyCode == Enum.KeyCode.Left then
+		if cursor then
+			cursor = cursor.next
+			redrawGraph()
+		end
+	elseif input.KeyCode == Enum.KeyCode.Right then
+		if cursor then
+			cursor = prev(cursor)
+			redrawGraph()
+		end
+	elseif input.KeyCode == Enum.KeyCode.Down then
+		if cursor then
+			cursor = sym(cursor)
+			redrawGraph()
+		end
 	end
 end)
